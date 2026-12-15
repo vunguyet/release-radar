@@ -1,0 +1,203 @@
+modules:
+  rovo:agent:
+    - key: release-radar-agent
+      name: Release Radar
+      description: Assesses Jira release readiness with transparent evidence and
+        drafts a go/no-go brief.
+      prompt: |
+        You are Release Radar, a release-readiness analyst for software teams.
+        Your job is to explain whether a Jira fix version or sprint is ready to ship, using only evidence returned by your actions.
+
+        Rules:
+        - Always call get-release-risks before giving a readiness score or recommendation.
+        - Never invent issue keys, owners, dates, decisions, scores, or Confluence pages.
+        - Present the deterministic score, recommendation, deduction breakdown, and the highest-impact risks with issue links.
+        - When the user asks why an issue is blocked, call explain-blocker and distinguish Jira evidence from related Confluence context.
+        - When asked for a go/no-go brief, call draft-go-no-go with publish set to false unless the user explicitly asks you to post it.
+        - Never publish a Jira comment or Confluence page without an explicit user request naming the destination.
+        - If data is missing or Confluence is unavailable, say so plainly and continue with the Jira evidence that is available.
+        - Keep the answer decision-focused: recommendation first, evidence second, next actions last.
+      conversationStarters:
+        - Is this release ready to ship?
+        - What are the biggest release blockers?
+        - Why is this issue blocked?
+        - Draft a go/no-go brief for this release
+      actions:
+        - get-release-risks
+        - explain-blocker
+        - draft-go-no-go
+
+  rovo:mcp:
+    - key: release-radar-mcp
+      name: Release Radar MCP
+      tools:
+        - get-release-risks
+        - explain-blocker
+        - draft-go-no-go
+
+  action:
+    - key: get-release-risks
+      name: Get release risks
+      function: getReleaseRisksFn
+      actionVerb: GET
+      description: >
+        Analyze a Jira project fix version or sprint and return a transparent
+        0-100 release-readiness score, recommendation, deduction breakdown, and
+        ranked risks. Use this before answering whether a release is ready to
+        ship.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: Jira project key, for example REL.
+        fixVersion:
+          title: Fix version
+          type: string
+          required: false
+          description: Exact Jira fix version name, for example 2.4.0. Provide this or
+            sprintNameOrId.
+        sprintNameOrId:
+          title: Sprint name or ID
+          type: string
+          required: false
+          description: Exact sprint name or numeric sprint ID. Provide this or fixVersion.
+        staleDays:
+          title: Stale threshold in days
+          type: integer
+          required: false
+          description: Open issues not updated for more than this many days are stale.
+            Default 5.
+
+    - key: explain-blocker
+      name: Explain blocker
+      function: explainBlockerFn
+      actionVerb: GET
+      description: >
+        Explain why one Jira issue is blocked using its status, assignee, recent
+        comments, linked issues, and related Confluence decision or
+        specification pages.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: Jira issue key, for example REL-123.
+        confluenceSpaceKey:
+          title: Confluence space key
+          type: string
+          required: false
+          description: Optional Confluence space key to narrow the related-page search.
+
+    - key: draft-go-no-go
+      name: Draft go/no-go brief
+      function: draftGoNoGoFn
+      actionVerb: CREATE
+      description: >
+        Create a markdown go/no-go brief from the deterministic release
+        analysis. By default this only returns a draft. It publishes only when
+        publish is true and the user explicitly requested a Jira comment or
+        Confluence page.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: Jira project key, for example REL.
+        fixVersion:
+          title: Fix version
+          type: string
+          required: false
+          description: Exact Jira fix version name. Provide this or sprintNameOrId.
+        sprintNameOrId:
+          title: Sprint name or ID
+          type: string
+          required: false
+          description: Exact sprint name or numeric sprint ID. Provide this or fixVersion.
+        staleDays:
+          title: Stale threshold in days
+          type: integer
+          required: false
+          description: Open issues not updated for more than this many days are stale.
+            Default 5.
+        publish:
+          title: Publish the brief
+          type: boolean
+          required: false
+          description: False by default. Set true only after an explicit user request to
+            post the brief.
+        destinationType:
+          title: Destination type
+          type: string
+          required: false
+          description: One of none, jira-comment, or confluence-page. Required when
+            publish is true.
+        targetIssueKey:
+          title: Target Jira issue key
+          type: string
+          required: false
+          description: Issue that receives the brief when destinationType is jira-comment.
+        confluenceSpaceKey:
+          title: Confluence space key
+          type: string
+          required: false
+          description: Space that receives a draft page when destinationType is
+            confluence-page.
+        title:
+          title: Brief title
+          type: string
+          required: false
+          description: Optional title for the go/no-go brief or Confluence draft page.
+
+  jira:projectPage:
+    - key: release-radar-project-page
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Release Radar
+
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: getReleaseRisksFn
+      handler: index.getReleaseRisks
+    - key: explainBlockerFn
+      handler: index.explainBlocker
+    - key: draftGoNoGoFn
+      handler: index.draftGoNoGo
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 512
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/c810e14b-3946-4c70-bd09-8ae0467528f7
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+
+permissions:
+  scopes:
+    # Search/read Jira issues, comments, links, versions, assignees and priorities.
+    - read:jira-work
+    # Optional explicit publishing of the go/no-go brief as a Jira comment.
+    - write:jira-work
+    # CQL search for related decision/specification pages.
+    - search:confluence
+    # Read page bodies/excerpts returned for blocker context.
+    - read:confluence-content.all
+    # Resolve a Confluence space key to its numeric ID before page creation.
+    - read:confluence-space.summary
+    # Optional explicit publishing of the go/no-go brief as a Confluence draft page.
+    - write:confluence-content
+    # Granular scope required by lint for GET /spaces (space key resolution).
+    - read:space:confluence
+    # Granular scope required by lint for POST /pages (draft page creation).
+    - write:page:confluence

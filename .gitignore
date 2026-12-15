@@ -1,0 +1,15 @@
+node_modules/
+.forge/
+.env
+.env.*
+*.log
+.DS_Store
+
+# Local-only working docs and seed tooling (not part of the public repo)
+scripts/
+NOTES.md
+SETUP_CHECKLIST.md
+DEVPOST_DRAFT.md
+DEMO_SCRIPT.md
+INSTALL_LINK.md
+SEED_RUN.md
